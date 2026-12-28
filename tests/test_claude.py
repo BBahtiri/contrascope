@@ -101,3 +101,24 @@ async def test_another_prompt_or_model_does_not_use_saved_replies(tmp_path):
 def test_a_model_without_a_known_price_is_refused(tmp_path):
     with pytest.raises(ValueError, match="claude-unknown"):
         Claude("claude-unknown", 1, tmp_path / "saved.jsonl", FakeClient())
+
+
+async def test_a_reply_that_was_cut_off_while_saving_is_asked_again(tmp_path):
+    saved = tmp_path / "saved.jsonl"
+    complete = Claude(OPUS, 100, saved, FakeClient()).bind("system", [])
+    await complete(HI)
+    await complete(HI)
+    saved.write_bytes(saved.read_bytes()[:-40])  # the computer died during the second one
+
+    client = FakeClient()
+    complete = Claude(OPUS, 100, saved, client).bind("system", [])
+    assert [text(await complete(HI)), text(await complete(HI))] == ["1", "1"]
+    assert len(client.requests) == 1
+    Claude(OPUS, 100, saved, client)  # the file is whole again
+
+
+def test_a_damaged_file_says_where(tmp_path):
+    saved = tmp_path / "saved.jsonl"
+    saved.write_text("not JSON\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="saved.jsonl, line 1"):
+        Claude(OPUS, 1, saved, FakeClient())

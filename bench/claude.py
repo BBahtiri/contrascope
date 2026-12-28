@@ -31,15 +31,25 @@ class Claude:
         self._saved = saved
         self._replies: dict[str, deque[dict[str, Any]]] = defaultdict(deque)
         if saved.exists():
-            with saved.open(encoding="utf-8") as lines:
-                for line in map(json.loads, lines):
-                    self._replies[line["key"]].append(line)
-                    self.usd += line["usd"]
+            self._load(saved.read_bytes())
         if client is None:
             from anthropic import AsyncAnthropic
 
             client = AsyncAnthropic(max_retries=5)
         self._client = client
+
+    def _load(self, content: bytes) -> None:
+        whole = content.rfind(b"\n") + 1
+        for number, text in enumerate(content[:whole].splitlines(), 1):
+            try:
+                line = json.loads(text)
+                self.usd += line["usd"]
+                self._replies[line["key"]].append(line)
+            except (ValueError, KeyError, TypeError) as error:
+                raise ValueError(f"{self._saved}, line {number}: not a saved reply") from error
+        if whole < len(content):  # the program was stopped while it saved the last reply
+            with self._saved.open("r+b") as file:
+                file.truncate(whole)
 
     def bind(self, system: str, tools: list[dict[str, Any]]) -> Complete:
         async def complete(messages: list[Message]) -> Message:

@@ -19,6 +19,8 @@ type Reports = dict[tuple[str, str], Report]  # by world and prompt
 
 
 def run(model: str, cases: int, max_usd: float, out: Path, client: Any = None) -> Answer:
+    if out.suffix != ".md":
+        raise ValueError(f"{out} is not a .md file")
     claude = Claude(model, max_usd, out.with_suffix(".jsonl"), client)
     reports = asyncio.run(_audit_all(claude, cases))
     pooled = pool(

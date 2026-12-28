@@ -2,6 +2,8 @@ import json
 from itertools import count
 from types import SimpleNamespace
 
+import pytest
+
 from bench.__main__ import run
 from bench.gate import Answer
 
@@ -57,3 +59,8 @@ def test_a_used_budget_gives_no_answer(tmp_path):
     out = tmp_path / "results.md"
     assert run("claude-haiku-5-5", 4, 0.0, out, ScriptedModel()) is Answer.INCOMPLETE
     assert "OverBudget" in out.read_text(encoding="utf-8")
+
+
+def test_the_results_cannot_overwrite_the_saved_replies(tmp_path):
+    with pytest.raises(ValueError, match=".md"):
+        run("claude-haiku-5-5", 4, 1.0, tmp_path / "results.jsonl", ScriptedModel())

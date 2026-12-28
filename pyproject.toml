@@ -6,6 +6,7 @@ build-backend = "hatchling.build"
 name = "contrascope"
 version = "0.1.0"
 description = "Which skipped checks would have changed your AI agent's decision? Re-runs the agent with each check and with a placebo."
+readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Betim Bahtiri" }]
@@ -19,6 +20,9 @@ classifiers = [
 ]
 requires-python = ">=3.12"
 dependencies = []
+
+[project.scripts]
+contrascope = "contrascope.__main__:main"
 
 [project.urls]
 Source = "https://github.com/BBahtiri/contrascope"

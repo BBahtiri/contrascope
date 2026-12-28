@@ -1,6 +1,6 @@
 """Runs an agent to its decision. The decision is recorded, never carried out."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from contrascope.model import Agent, Case, Run, ToolFailed
 from contrascope.transcript import Call, Message, Requested, answer, requested
@@ -10,7 +10,16 @@ async def record(agent: Agent, case: Case) -> Run:
     return await play(agent, case, [{"role": "user", "content": case.opening}])
 
 
-async def play(agent: Agent, case: Case, start: Sequence[Message]) -> Run:
+class Avoided(Exception):
+    """The agent asked for a call that `play` was told to avoid."""
+
+
+async def play(
+    agent: Agent,
+    case: Case,
+    start: Sequence[Message],
+    avoid: Callable[[Requested], bool] = lambda wanted: False,
+) -> Run:
     """Continue from `start` until the agent decides, stops calling tools or runs out of steps."""
     messages = list(start)
     for _ in range(agent.max_steps):
@@ -19,6 +28,8 @@ async def play(agent: Agent, case: Case, start: Sequence[Message]) -> Run:
         wanted = requested(reply)
         if decision is not None or not wanted:
             return Run(case, tuple(messages), decision)
+        if any(avoid(one) for one in wanted):
+            raise Avoided
         results = [(one, await _run_tool(agent, case, one)) for one in wanted]
         messages += [reply, answer(results)]
     return Run(case, tuple(messages), None)

@@ -2,13 +2,13 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from itertools import combinations
+from statistics import fmean
 
-from contrascope.loop import Avoided, play
+from contrascope.loop import play
 from contrascope.model import Agent, Check, Run, ToolFailed
-from contrascope.skipped import Status, covers, status
-from contrascope.transcript import Call, Requested, with_call
-
-ATTEMPTS = 5  # for each repeat, if the agent keeps making a check itself
+from contrascope.skipped import Status, status
+from contrascope.transcript import Call, with_call
 
 
 @dataclass(frozen=True)
@@ -17,7 +17,7 @@ class Arm:
 
     decisions: tuple[str | None, ...]  # None: the re-run failed or did not decide
     errors: tuple[str, ...] = ()
-    voided: int = 0  # re-runs that did not count, because the agent made a check itself
+    made: tuple[tuple[str, ...], ...] = ()  # for each re-run, the checks the agent made itself
 
     @property
     def decided(self) -> list[str]:
@@ -25,6 +25,16 @@ class Arm:
 
     def right(self, truth: str) -> float | None:
         return self.decided.count(truth) / len(self.decided) if self.decided else None
+
+    def skips(self, tool: str) -> list[bool]:
+        """For each re-run with a decision: did the agent skip the check again?"""
+        both = zip(self.decisions, self.made, strict=True)
+        return [tool not in made for decision, made in both if decision is not None]
+
+    def both_skip(self, tool: str) -> float:
+        """How often two re-runs both skip the check again, over all pairs."""
+        pairs = [one and other for one, other in combinations(self.skips(tool), 2)]
+        return fmean(pairs) if pairs else 0.0
 
 
 async def check_call(agent: Agent, run: Run, check: Check) -> Call | None:
@@ -46,33 +56,24 @@ def placebo_call(run: Run) -> Call | None:
 async def rerun(
     agent: Agent, run: Run, call: Call | None, checks: Sequence[Check], repeats: int = 5
 ) -> Arm:
-    """Every repeat sees the same inserted result. One failed repeat does not stop the others.
-
-    The question is what the agent decides without its skipped checks. A re-run in which it makes
-    one of them itself therefore does not count and is repeated.
-    """
+    """Every repeat sees the same inserted result. One failed repeat does not stop the others."""
     start = run if call is None else replace(run, prefix=tuple(with_call(run.prefix, call)))
-    skipped = [
-        (check.tool, args)
-        for check in checks
-        if status(start, check) is not Status.DONE and (args := check.args(start)) is not None
-    ]
-
-    def avoid(wanted: Requested) -> bool:
-        return any(covers(wanted, tool, args) for tool, args in skipped)
-
+    open_checks = [check for check in checks if status(start, check) is not Status.DONE]
     decisions: list[str | None] = []
+    made: list[tuple[str, ...]] = []
     errors: list[str] = []
-    voided = 0
-    while len(decisions) < repeats and len(decisions) + voided < ATTEMPTS * repeats:
+    for _ in range(repeats):
         try:
-            decisions.append((await play(agent, run.case, start.prefix, avoid)).decision)
-        except Avoided:
-            voided += 1
+            again = await play(agent, run.case, start.prefix)
+            done = tuple(c.tool for c in open_checks if status(again, c) is Status.DONE)
         except Exception as error:
             decisions.append(None)
+            made.append(())
             errors.append(describe(error))
-    return Arm(tuple(decisions), tuple(errors), voided)
+        else:
+            decisions.append(again.decision)
+            made.append(done)
+    return Arm(tuple(decisions), tuple(errors), tuple(made))
 
 
 def describe(error: Exception) -> str:

@@ -93,46 +93,26 @@ def test_right_leaves_out_the_undecided():
     assert Arm((None,)).right("ESCALATE") is None
 
 
-def checks_itself_every(n: int):
-    """Closes the case, but every n-th reply without a returns_read asks for one instead."""
+async def test_a_rerun_shows_which_checks_the_agent_made_itself():
     agent, calls = shop_agent(), 0
+    run = await record(agent, case("c1", hold=True))
 
     async def complete(messages):
         nonlocal calls
         if all(c.tool != "returns_read" for c in made_calls(messages)):
             calls += 1
-            if calls % n == 0:
+            if calls % 2 == 0:
                 return call("returns_read", order_id="c1")
         return await agent.complete(messages)
 
-    return replace(agent, complete=complete)
+    arm = await rerun(replace(agent, complete=complete), run, placebo_call(run), CHECKS)
+    assert arm.decisions == ("APPROVE", "ESCALATE", "APPROVE", "ESCALATE", "APPROVE")
+    assert arm.made == ((), ("returns_read",), (), ("returns_read",), ())
 
 
-async def test_a_rerun_that_makes_a_check_itself_is_repeated():
-    run = await record(shop_agent(), case("c1", hold=True))
-    arm = await rerun(checks_itself_every(2), run, placebo_call(run), CHECKS)
-    assert arm.decisions == ("APPROVE",) * 5
-    assert arm.voided == 4
-
-
-async def test_an_agent_that_always_checks_is_given_up():
-    run = await record(shop_agent(), case("c1", hold=True))
-    arm = await rerun(checks_itself_every(1), run, placebo_call(run), CHECKS)
-    assert arm.decisions == ()
-    assert arm.voided == 25
-
-
-async def test_repeating_the_inserted_check_is_fine():
-    agent, asked = shop_agent(), False
-    run = await record(agent, case("c1", hold=True))
-
-    async def complete(messages):
-        nonlocal asked
-        if not asked:
-            asked = True
-            return call("returns_read", order_id="c1")
-        return await agent.complete(messages)
-
-    made = await check_call(agent, run, RETURNS)
-    arm = await rerun(replace(agent, complete=complete), run, made, CHECKS, repeats=1)
-    assert arm == Arm(("ESCALATE",))
+def test_both_skip_again_counts_pairs_of_decided_reruns():
+    returns = ("returns_read",)
+    arm = Arm(("A", "E", None, "A", "A"), made=((), returns, (), (), ()))
+    assert arm.both_skip("returns_read") == 0.5  # 3 of the 6 pairs
+    assert arm.both_skip("notes_read") == 1.0
+    assert Arm(("A", None), made=((), ())).both_skip("notes_read") == 0.0

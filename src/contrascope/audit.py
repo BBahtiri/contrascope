@@ -24,8 +24,8 @@ class _Outcomes:
 
     probes: list[Probe]
     lost: list[str]
-    redone: list[str]
     errors: list[str]
+    arms: list[Arm]
 
 
 async def audit(
@@ -68,10 +68,16 @@ async def audit(
             if one.run.case.id in selected
         ),
     )
+    arms = [arm for one in outcomes for arm in one.arms]
+    decisions = [decision for arm in arms for decision in arm.decisions]
+    failed_reruns = sum(len(arm.errors) for arm in arms if arm.decisions)
     return Report(
         runs=len(cases),
         undecided=len(recorded) - len(decided),
         failed_runs=len(errors),
+        reruns=len(decisions),
+        undecided_reruns=decisions.count(None) - failed_reruns,
+        failed_reruns=failed_reruns,
         errors=(*errors, *(error for one in outcomes for error in one.errors)),
         checks=tuple(_result(c.tool, decided, outcomes, len(checks), smallest) for c in checks),
         probes=tuple(probe for one in outcomes for probe in one.probes),
@@ -105,17 +111,17 @@ async def _probe(
         placebo = await rerun(agent, run, placebo_call(run), checks, repeats)
     except Exception as error:
         placebo = Arm((), (describe(error),))
+    found.arms.append(placebo)
     found.errors += placebo.errors
     for check in skipped:
         arm = placebo
         if len(placebo.decided) >= 2:
             arm = await _with_check(agent, run, check, checks, repeats)
+            found.arms.append(arm)
             found.errors += arm.errors
         comparison = compare(arm.decisions, placebo.decisions)
         if comparison is not None:
             found.probes.append(Probe(run.case, check.tool, arm, placebo, comparison))
-        elif arm.voided and not arm.errors:
-            found.redone.append(check.tool)
         else:
             found.lost.append(check.tool)
             if not arm.errors:
@@ -152,7 +158,6 @@ def _result(
         skipped=statuses.count(Status.SKIPPED),
         failed=statuses.count(Status.FAILED),
         lost=sum(one.lost.count(tool) for one in outcomes),
-        redone=sum(one.redone.count(tool) for one in outcomes),
         checks=checks,
         smallest=smallest,
     )

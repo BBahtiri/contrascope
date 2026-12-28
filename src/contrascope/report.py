@@ -33,7 +33,7 @@ class CheckResult:
     skipped: int
     failed: int  # tried, but never with a result
     lost: int  # skipped, but the check or the re-runs failed
-    redone: int  # skipped, but the agent kept making a check itself when it ran again
+    skipped_again: float | None  # share of the re-runs with the placebo that skip it again
     across: float | None  # mean over the tested cases, like within
     within: float | None
     right_with_check: float | None  # None unless every tested case has a truth
@@ -46,6 +46,9 @@ class Report:
     runs: int
     undecided: int
     failed_runs: int
+    reruns: int
+    undecided_reruns: int
+    failed_reruns: int
     errors: tuple[str, ...]
     checks: tuple[CheckResult, ...]
     probes: tuple[Probe, ...]
@@ -54,12 +57,12 @@ class Report:
         """Markdown. The check with the largest effect comes first."""
         ranked = sorted(self.checks, key=lambda c: c.judgement.mean or 0, reverse=True)
         notes = [note for check in ranked for note in _notes(check)]
-        total = (
-            f"{_count(self.runs, 'run')}, {self.undecided} without a decision, "
-            f"{self.failed_runs} failed."
-        )
+        totals = [
+            _total("run", self.runs, self.undecided, self.failed_runs),
+            _total("re-run", self.reruns, self.undecided_reruns, self.failed_reruns),
+        ]
         divider = "| --- | --- | --- | --- | --- | --- | --- |"
-        return "\n".join([HEADER, divider, *map(_row, ranked), "", *notes, total])
+        return "\n".join([HEADER, divider, *map(_row, ranked), "", *notes, *totals])
 
     def to_json(self) -> str:
         """Everything except `Case.data`, which may hold private records."""
@@ -74,7 +77,6 @@ def check_result(
     skipped: int,
     failed: int = 0,
     lost: int = 0,
-    redone: int = 0,
     checks: int = 1,
     smallest: float = SMALLEST,
 ) -> CheckResult:
@@ -85,13 +87,16 @@ def check_result(
         skipped=skipped,
         failed=failed,
         lost=lost,
-        redone=redone,
+        skipped_again=_mean([fmean(probe.placebo.skips(probe.tool)) for probe in probes]),
         across=_mean([probe.comparison.across for probe in probes]),
         within=_mean([probe.comparison.within for probe in probes]),
         right_with_check=_mean([_right(probe.check, probe.case) for probe in probes]),
         right_with_placebo=_mean([_right(probe.placebo, probe.case) for probe in probes]),
         judgement=judge(
-            [probe.comparison.effect for probe in probes], checks=checks, smallest=smallest
+            [probe.comparison.effect for probe in probes],
+            both_skip=[probe.placebo.both_skip(probe.tool) for probe in probes],
+            checks=checks,
+            smallest=smallest,
         ),
     )
 
@@ -134,14 +139,19 @@ def _notes(check: CheckResult) -> list[str]:
     if check.failed:
         notes.append(f"{check.tool}: tried and failed in {_count(check.failed, 'run')}.")
     if check.lost:
-        wanted = check.judgement.cases + check.lost + check.redone
+        wanted = check.judgement.cases + check.lost
         notes.append(f"{check.tool}: {check.lost} of {wanted} comparisons were lost.")
-    if check.redone:
+    if check.skipped_again is not None and check.skipped_again < 1:
+        scaled = " The effect is scaled to the runs that skip it." if check.skipped_again else ""
         notes.append(
-            f"{check.tool}: no comparison in {_count(check.redone, 'case')}, "
-            "because the agent kept making a check itself."
+            f"{check.tool}: the agent made this check itself in "
+            f"{_percent(1 - check.skipped_again)} of the re-runs with the placebo.{scaled}"
         )
     return notes
+
+
+def _total(noun: str, number: int, undecided: int, failed: int) -> str:
+    return f"{_count(number, noun)}, {undecided} without a decision, {failed} failed."
 
 
 def _percent(share: float | None) -> str:

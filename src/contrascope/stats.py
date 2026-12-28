@@ -10,7 +10,7 @@ from statistics import fmean
 
 SMALLEST = 0.05  # the smallest effect that counts
 CASES_TO_MATTER = 20
-CASES_TO_NOT_MATTER = 30
+CASES_TO_NOT_MATTER = 60
 
 
 @dataclass(frozen=True)
@@ -62,24 +62,41 @@ class Judgement:
 def judge(
     effects: Sequence[float],
     *,
+    both_skip: Sequence[float] | None = None,
     checks: int = 1,
     smallest: float = SMALLEST,
     resamples: int = 10_000,
     seed: int = 0,
 ) -> Judgement:
-    """Bootstrap over cases. With more checks the interval gets wider, so luck finds nothing."""
-    cases = len(effects)
-    if not cases:
-        return Judgement(0, None, None, None, Verdict.UNCLEAR)
+    """Bootstrap over cases. With more checks the interval gets wider, so luck finds nothing.
+
+    An agent that skipped a check once may make it itself when it runs again. If it skips the
+    check again with probability s, only s squared of the effect is seen, because both runs of a
+    pair must skip it. `both_skip` holds an estimate of s squared for each case, and the effect is
+    divided by it. A case with 0 says nothing about the check and does not count as evidence.
+    """
+    weights = [1.0] * len(effects) if both_skip is None else both_skip
+    pairs = list(zip(effects, weights, strict=True))
+    if not any(weights):
+        return Judgement(len(pairs), None, None, None, Verdict.UNCLEAR)
     draw = Random(seed).choices
-    means = sorted(fmean(draw(effects, k=cases)) for _ in range(resamples))
+    means = sorted(_scaled(draw(pairs, k=len(pairs))) for _ in range(resamples))
     level = 1 - 0.05 / checks
     low = means[floor((1 - level) / 2 * resamples)]
     high = means[ceil((1 + level) / 2 * resamples) - 1]
-    mean = fmean(effects)
+    mean = _scaled(pairs)
+    telling = sum(weight > 0 for weight in weights)
     verdict = Verdict.UNCLEAR
-    if cases >= CASES_TO_MATTER and low > 0 and mean >= smallest:
+    if telling >= CASES_TO_MATTER and low > 0 and mean >= smallest:
         verdict = Verdict.MATTERS
-    elif cases >= CASES_TO_NOT_MATTER and high < smallest:
+    elif telling >= CASES_TO_NOT_MATTER and high < smallest:
         verdict = Verdict.DOES_NOT_MATTER
-    return Judgement(cases, mean, low, high, verdict)
+    return Judgement(len(pairs), mean, low, high, verdict)
+
+
+def _scaled(pairs: Sequence[tuple[float, float]]) -> float:
+    effect = sum(effect for effect, _ in pairs)
+    weight = sum(weight for _, weight in pairs)
+    if abs(effect) >= weight:  # no effect is larger than 1
+        return float((effect > 0) - (effect < 0))
+    return effect / weight

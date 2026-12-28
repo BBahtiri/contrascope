@@ -4,10 +4,13 @@ import json
 from itertools import count
 from typing import Any
 
-from contrascope.model import Agent, Case, ToolFailed
+from contrascope.model import Agent, Case, Check, ToolFailed
 from contrascope.transcript import Message, made_calls, requested
 
 _ids = count()
+
+RETURNS = Check("returns_read", lambda run: {"order_id": run.case.id})
+NOTES = Check("notes_read", lambda run: {"order_id": run.case.id})
 
 
 def call(tool: str, **args: Any) -> Message:

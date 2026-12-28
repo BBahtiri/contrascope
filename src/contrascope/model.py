@@ -39,3 +39,11 @@ class Run:
     @property
     def calls(self) -> tuple[Call, ...]:
         return made_calls(self.prefix)
+
+
+@dataclass(frozen=True)
+class Check:
+    """A read-only tool call that you would expect before the decision."""
+
+    tool: str
+    args: Callable[[Run], dict[str, Any] | None]  # None: it was not possible in this run

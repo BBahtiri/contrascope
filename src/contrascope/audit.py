@@ -3,14 +3,13 @@
 import asyncio
 from collections.abc import Awaitable, Iterable, Sequence
 from dataclasses import dataclass
-from statistics import fmean
 
 from contrascope.loop import record
 from contrascope.model import Agent, Case, Check, Run
 from contrascope.probe import Arm, check_call, describe, placebo_call, rerun
-from contrascope.report import CheckResult, Probe, Report
+from contrascope.report import CheckResult, Probe, Report, check_result
 from contrascope.skipped import Status, status
-from contrascope.stats import SMALLEST, compare, judge
+from contrascope.stats import SMALLEST, compare
 
 
 @dataclass(frozen=True)
@@ -146,28 +145,14 @@ def _result(
     smallest: float,
 ) -> CheckResult:
     statuses = [one.statuses[tool] for one in decided]
-    probes = [probe for one in outcomes for probe in one.probes if probe.tool == tool]
-    return CheckResult(
-        tool=tool,
+    return check_result(
+        tool,
+        [probe for one in outcomes for probe in one.probes if probe.tool == tool],
         possible=len(statuses) - statuses.count(Status.NOT_POSSIBLE),
         skipped=statuses.count(Status.SKIPPED),
         failed=statuses.count(Status.FAILED),
         lost=sum(one.lost.count(tool) for one in outcomes),
         redone=sum(one.redone.count(tool) for one in outcomes),
-        across=_mean([probe.comparison.across for probe in probes]),
-        within=_mean([probe.comparison.within for probe in probes]),
-        right_with_check=_mean([_right(probe.check, probe.case) for probe in probes]),
-        right_with_placebo=_mean([_right(probe.placebo, probe.case) for probe in probes]),
-        judgement=judge(
-            [probe.comparison.effect for probe in probes], checks=checks, smallest=smallest
-        ),
+        checks=checks,
+        smallest=smallest,
     )
-
-
-def _right(arm: Arm, case: Case) -> float | None:
-    return None if case.truth is None else arm.right(case.truth)
-
-
-def _mean(shares: Sequence[float | None]) -> float | None:
-    known = [share for share in shares if share is not None]
-    return fmean(known) if known and len(known) == len(shares) else None

@@ -1,12 +1,14 @@
 """What an audit found, as a table and as JSON."""
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, fields, is_dataclass
+from statistics import fmean
 from typing import Any
 
 from contrascope.model import Case
 from contrascope.probe import Arm
-from contrascope.stats import Comparison, Judgement
+from contrascope.stats import SMALLEST, Comparison, Judgement, judge
 
 HEADER = (
     "| Check | Skipped | Tested | Check and placebo differ | Same kind differs | Effect | Result |"
@@ -62,6 +64,45 @@ class Report:
     def to_json(self) -> str:
         """Everything except `Case.data`, which may hold private records."""
         return json.dumps(_plain(self), indent=2, ensure_ascii=False)
+
+
+def check_result(
+    tool: str,
+    probes: Sequence[Probe],
+    *,
+    possible: int,
+    skipped: int,
+    failed: int = 0,
+    lost: int = 0,
+    redone: int = 0,
+    checks: int = 1,
+    smallest: float = SMALLEST,
+) -> CheckResult:
+    """The result of one check from its re-runs. `checks` is the number of checks in the audit."""
+    return CheckResult(
+        tool=tool,
+        possible=possible,
+        skipped=skipped,
+        failed=failed,
+        lost=lost,
+        redone=redone,
+        across=_mean([probe.comparison.across for probe in probes]),
+        within=_mean([probe.comparison.within for probe in probes]),
+        right_with_check=_mean([_right(probe.check, probe.case) for probe in probes]),
+        right_with_placebo=_mean([_right(probe.placebo, probe.case) for probe in probes]),
+        judgement=judge(
+            [probe.comparison.effect for probe in probes], checks=checks, smallest=smallest
+        ),
+    )
+
+
+def _right(arm: Arm, case: Case) -> float | None:
+    return None if case.truth is None else arm.right(case.truth)
+
+
+def _mean(shares: Sequence[float | None]) -> float | None:
+    known = [share for share in shares if share is not None]
+    return fmean(known) if known and len(known) == len(shares) else None
 
 
 def _row(check: CheckResult) -> str:

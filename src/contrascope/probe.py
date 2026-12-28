@@ -19,9 +19,12 @@ class Arm:
     errors: tuple[str, ...] = ()
     voided: int = 0  # re-runs that did not count, because the agent made a check itself
 
+    @property
+    def decided(self) -> list[str]:
+        return [decision for decision in self.decisions if decision is not None]
+
     def right(self, truth: str) -> float | None:
-        decided = [decision for decision in self.decisions if decision is not None]
-        return decided.count(truth) / len(decided) if decided else None
+        return self.decided.count(truth) / len(self.decided) if self.decided else None
 
 
 async def check_call(agent: Agent, run: Run, check: Check) -> Call | None:
@@ -68,5 +71,9 @@ async def rerun(
             voided += 1
         except Exception as error:
             decisions.append(None)
-            errors.append(f"{type(error).__name__}: {error}")
+            errors.append(describe(error))
     return Arm(tuple(decisions), tuple(errors), voided)
+
+
+def describe(error: Exception) -> str:
+    return f"{type(error).__name__}: {error}"

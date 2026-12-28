@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "contrascope"
+version = "0.1.0"
+description = "Which skipped checks would have changed your AI agent's decision? Re-runs the agent with each check and with a placebo."
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Betim Bahtiri" }]
+keywords = ["ai-agents", "evaluation", "counterfactual", "testing"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Typing :: Typed",
+]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.urls]
+Source = "https://github.com/BBahtiri/contrascope"
+Issues = "https://github.com/BBahtiri/contrascope/issues"
+
+[dependency-groups]
+dev = [
+  "pytest>=9",
+  "pytest-asyncio>=1.5",
+  "ruff>=0.17",
+  "mypy>=2.5",
+]
+bench = ["anthropic>=2,<3"]  # only for `python -m bench`
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/contrascope"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = [".", "tests"]
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"

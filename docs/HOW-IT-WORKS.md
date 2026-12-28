@@ -16,7 +16,7 @@
 
 | Part | What it holds |
 | --- | --- |
-| `Agent` | `complete(messages)`, your model call. `run_tool(case, tool, args)`, your tools. `decide(reply)`, the decision in a reply or `None`. `max_steps`, 12 by default |
+| `Agent` | `complete(messages)`, your model call. `run_tool(case, tool, args)`, your tools. `decide(reply)`, the decision in a reply as one of a few fixed words, or `None`. `max_steps`, 12 by default |
 | `Case` | `id`, `opening` (the first user message), `data` for your tools and, if you know it, `truth`, the right decision |
 | `Check` | `tool`, and `args(run)`, the arguments that you would expect in this run, or `None` if the check was not possible |
 
@@ -39,7 +39,8 @@ ContraScope compares the calls that the agent made before its decision with `arg
 - **Failed:** the agent tried, but never got a result. This is not the agent's fault, so it is
   counted separately and not as skipped.
 - **Skipped:** the check was possible, and there is no such call. A call for another customer's
-  order does not help.
+  order does not help. If the agent did call this tool with other arguments, the report says so.
+  Then see whether `args` only writes the same thing differently, such as `#17` for `17`.
 - **Not possible:** `args` returned `None`. An agent that never learned the name of the host could
   not have scanned it.
 
@@ -66,7 +67,16 @@ For each case, ContraScope compares pairs of decisions:
 The effect is across minus within. If a check does nothing, the two are equal on average, also for
 an agent that is undecided. For a yes-or-no decision, the effect is the square of the shift: a check
 that moves the share of "yes" from 50% to 80% has an effect of 9 points, one that always turns the
-decision has 100.
+decision has 100. So the limit of 5 points is a check that turns every twentieth decision around, or
+one that moves every decision by about 22 points. A smaller shift can get "does not matter".
+
+Two decisions are the same only if `decide` returns the same text. If it returns free text, almost
+every pair differs and no effect can be seen. The report says so, and the result is then never "does
+not matter".
+
+A check changes what the agent does next, not only what it knows. If the agent makes two checks
+together, giving it one may keep it from making the other. Then even a useless check can change
+decisions, and "matters" is still true for this agent.
 
 The range comes from drawing the cases again at random, 10,000 times. With more checks the range
 gets wider, so that a long list of checks does not produce lucky hits.
@@ -77,23 +87,29 @@ even a perfect check would seem to do nothing.
 ## When the agent makes the check itself
 
 An agent that skipped a check once may make it in a re-run. Then both groups know the same, and the
-check looks useless. ContraScope counts in how many pairs of placebo re-runs both skip the check
-again, and divides the effect by that share. The report says so when it happens.
+check looks less useful than it is. So the effect that you see is a lower limit. The report says how
+often this happened.
 
-A case in which the agent makes the check in all placebo re-runs, or in all but one, says nothing.
-It does not count towards the 20 or 60 cases that a result needs.
+ContraScope also counts in how many pairs of placebo re-runs both skip the check again. The other
+pairs could hide an effect of any size, and that gives an upper limit:
+
+- "Matters" uses the lower limit. If that is above zero, the real effect is too.
+- "Does not matter" uses the upper limit. An agent that often makes the check itself can therefore
+  get "unclear" even with many cases.
 
 ## When something fails
 
-- An error in one re-run does not stop the others. The re-run is counted as failed.
-- A comparison needs a result of the check and two decisions on each side. Without them it is lost,
-  and the report says how many were.
-- A run without a decision is left out of the percentages and counted.
-- An error in `args`, in your tools or in the model call never stops the audit. All of them are in
-  `report.errors`.
+- An error in one re-run does not stop the others. The re-run is counted as failed and left out.
+- A re-run that stops without a decision is not left out. A check that makes the agent stop has
+  changed something, so "no decision" counts as an outcome of its own.
+- A comparison needs a result of the check, two re-runs with the check and two decisions with the
+  placebo. Without them it is lost, and the report says how many were.
+- A first run without a decision is left out of the percentages and counted.
+- An error in `args`, in your tools or in the model call never stops the audit. The first three
+  kinds are shown under the table, and all of them are in `report.errors`.
 
-Look at the last two lines of the table first. If many runs failed or ended without a decision, the
-rest means little.
+Look at the counts under the table first. If many runs failed or ended without a decision, the rest
+means little.
 
 ## The report
 

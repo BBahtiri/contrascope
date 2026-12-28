@@ -31,6 +31,7 @@ def pool(reports: Sequence[Report], useful: Set[str], useless: Set[str]) -> Repo
             [probe for report in reports for probe in report.probes if probe.tool in tools],
             possible=sum(part.possible for part in parts),
             skipped=sum(part.skipped for part in parts),
+            other_args=sum(part.other_args for part in parts),
             failed=sum(part.failed for part in parts),
             lost=sum(part.lost for part in parts),
             checks=2,

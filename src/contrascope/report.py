@@ -2,17 +2,19 @@
 
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass, replace
 from statistics import fmean
 from typing import Any
 
 from contrascope.model import Case
 from contrascope.probe import Arm
-from contrascope.stats import SMALLEST, Comparison, Judgement, judge
+from contrascope.stats import MOST_VARIED, SMALLEST, Comparison, Judgement, Verdict, judge
 
 HEADER = (
     "| Check | Skipped | Tested | Check and placebo differ | Same kind differs | Effect | Result |"
 )
+
+SHOWN_ERRORS = 3
 
 
 @dataclass(frozen=True)
@@ -31,6 +33,7 @@ class CheckResult:
     tool: str
     possible: int  # runs with a decision in which the check was possible
     skipped: int
+    other_args: int  # skipped, but the agent made the same call with other arguments
     failed: int  # tried, but never with a result
     lost: int  # skipped, but the check or the re-runs failed
     skipped_again: float | None  # share of the re-runs with the placebo that skip it again
@@ -62,7 +65,13 @@ class Report:
             _total("re-run", self.reruns, self.undecided_reruns, self.failed_reruns),
         ]
         divider = "| --- | --- | --- | --- | --- | --- | --- |"
-        return "\n".join([HEADER, divider, *map(_row, ranked), "", *notes, *totals])
+        errors: dict[str, str] = {}  # the first one of each kind
+        for error in self.errors:
+            errors.setdefault(error.partition(": ")[2], f"- {' '.join(error.split())}")
+        shown = ["", "Errors, the first of each kind:", *list(errors.values())[:SHOWN_ERRORS]]
+        return "\n".join(
+            [HEADER, divider, *map(_row, ranked), "", *notes, *totals, *(shown if errors else [])]
+        )
 
     def to_json(self) -> str:
         """Everything except `Case.data`, which may hold private records."""
@@ -75,30 +84,40 @@ def check_result(
     *,
     possible: int,
     skipped: int,
+    other_args: int = 0,
     failed: int = 0,
     lost: int = 0,
     checks: int = 1,
     smallest: float = SMALLEST,
 ) -> CheckResult:
     """The result of one check from its re-runs. `checks` is the number of checks in the audit."""
+    judgement = judge(
+        [probe.comparison.effect for probe in probes],
+        both_skip=[probe.placebo.both_skip(probe.tool) for probe in probes],
+        checks=checks,
+        smallest=smallest,
+    )
+    within = _mean([probe.comparison.within for probe in probes])
+    if judgement.verdict is Verdict.DOES_NOT_MATTER and _varied(within):
+        judgement = replace(judgement, verdict=Verdict.UNCLEAR)
     return CheckResult(
         tool=tool,
         possible=possible,
         skipped=skipped,
+        other_args=other_args,
         failed=failed,
         lost=lost,
         skipped_again=_mean([fmean(probe.placebo.skips(probe.tool)) for probe in probes]),
         across=_mean([probe.comparison.across for probe in probes]),
-        within=_mean([probe.comparison.within for probe in probes]),
+        within=within,
         right_with_check=_mean([_right(probe.check, probe.case) for probe in probes]),
         right_with_placebo=_mean([_right(probe.placebo, probe.case) for probe in probes]),
-        judgement=judge(
-            [probe.comparison.effect for probe in probes],
-            both_skip=[probe.placebo.both_skip(probe.tool) for probe in probes],
-            checks=checks,
-            smallest=smallest,
-        ),
+        judgement=judgement,
     )
+
+
+def _varied(within: float | None) -> bool:
+    return within is not None and within > MOST_VARIED
 
 
 def _right(arm: Arm, case: Case) -> float | None:
@@ -142,10 +161,20 @@ def _notes(check: CheckResult) -> list[str]:
         wanted = check.judgement.cases + check.lost
         notes.append(f"{check.tool}: {check.lost} of {wanted} comparisons were lost.")
     if check.skipped_again is not None and check.skipped_again < 1:
-        scaled = " The effect is scaled to the runs that skip it." if check.skipped_again else ""
         notes.append(
             f"{check.tool}: the agent made this check itself in "
-            f"{_percent(1 - check.skipped_again)} of the re-runs with the placebo.{scaled}"
+            f"{_percent(1 - check.skipped_again)} of the re-runs with the placebo, "
+            "so its effect may be larger than shown."
+        )
+    if check.other_args:
+        notes.append(
+            f"{check.tool}: in {check.other_args} of the {_count(check.skipped, 'run')} that "
+            "skipped it, the agent made this call with other arguments."
+        )
+    if _varied(check.within):
+        notes.append(
+            f"{check.tool}: the agent almost never decides the same twice. "
+            "`decide` should return one of a few fixed values."
         )
     return notes
 

@@ -12,7 +12,7 @@ from contrascope.stats import Verdict, compare, judge
         ("AAAAA", "AAAAA", 0.0, 0.0),
         ("EEEEE", "AEAEA", 0.6, 0.3),
         ("EAEAA", "EAEAA", 0.48, 0.6),  # pure noise may fall below zero
-        (("E", None, "A"), ("A", "A", None), 0.5, 0.5),
+        (("E", None, "E"), ("E", "E", "E"), 1 / 3, 1 / 3),  # None: it stopped without a decision
     ],
 )
 def test_compare(check, placebo, across, within):
@@ -22,9 +22,9 @@ def test_compare(check, placebo, across, within):
     assert comparison.effect == pytest.approx(across - within)
 
 
-def test_one_decision_is_not_enough():
-    assert compare(("E", None), ("A", "A")) is None
-    assert compare(("A", "A"), ("E", None)) is None
+def test_one_rerun_is_not_enough():
+    assert compare(("E",), ("A", "A")) is None
+    assert compare(("A", "A"), ("E",)) is None
 
 
 @pytest.mark.parametrize(
@@ -37,6 +37,8 @@ def test_one_decision_is_not_enough():
         ([0.0] * 60, Verdict.DOES_NOT_MATTER),
         ([1.0] + [0.0] * 19, Verdict.UNCLEAR),
         ([-1.0] * 60, Verdict.DOES_NOT_MATTER),
+        ([0.04] * 60, Verdict.DOES_NOT_MATTER),  # above zero, but too small to count
+        ([1.0] * 2 + [0.0] * 58, Verdict.UNCLEAR),  # the mean is below 5 points, the range is not
     ],
 )
 def test_verdict(effects, expected):
@@ -73,24 +75,20 @@ def test_a_check_that_settles_an_undecided_agent_matters():
     assert judge(effects).verdict is Verdict.MATTERS
 
 
-def test_the_effect_is_scaled_to_the_runs_that_skip_the_check():
-    # The agent makes the check itself in 80% of the re-runs: two of them both skip it in 4%.
-    found = judge([0.04, 0.0] * 40, both_skip=[0.04] * 80)
-    assert found.mean == pytest.approx(0.5)
-    assert found.verdict is Verdict.MATTERS
+def test_the_range_covers_95_percent():
+    found = judge([1.0] * 50 + [0.0] * 50)
+    assert (found.low, found.high) == (0.4, 0.6)
 
 
-def test_a_check_that_is_never_skipped_again_stays_unclear():
-    found = judge([0.0] * 80, both_skip=[0.0] * 80)
-    assert (found.cases, found.mean, found.verdict) == (80, None, Verdict.UNCLEAR)
+def test_a_check_the_agent_may_make_itself_is_never_called_harmless():
+    # It turns 100 of 300 cases, but there the agent makes it in 80% of the re-runs.
+    turned = [0.04] * 100 + [0.0] * 200
+    assert judge(turned, both_skip=[0.04] * 100 + [1.0] * 200).verdict is Verdict.UNCLEAR
+    assert judge([0.0] * 80, both_skip=[0.0] * 80).verdict is Verdict.UNCLEAR
+    assert judge([0.0] * 80, both_skip=[1.0] * 80).verdict is Verdict.DOES_NOT_MATTER
 
 
-def test_an_effect_is_never_more_than_everything():
-    found = judge([0.5] * 20, both_skip=[0.0] * 19 + [1.0])
-    assert (found.low, found.mean, found.high) == (1.0, 1.0, 1.0)
-
-
-def test_cases_in_which_the_agent_always_checks_itself_do_not_count():
-    assert judge([0.0] * 80, both_skip=[0.0] * 21 + [1.0] * 59).verdict is Verdict.UNCLEAR
-    assert judge([0.0] * 80, both_skip=[0.0] * 20 + [1.0] * 60).verdict is Verdict.DOES_NOT_MATTER
-    assert judge([0.5] * 80, both_skip=[0.0] * 61 + [1.0] * 19).verdict is Verdict.UNCLEAR
+def test_a_few_turned_cases_do_not_speak_for_the_others():
+    # It turns 6 of 256 cases. In the others the agent nearly always makes it itself.
+    effects = [1.0] * 6 + [0.0] * 250
+    assert judge(effects, both_skip=[1.0] * 6 + [0.01] * 250).verdict is Verdict.UNCLEAR

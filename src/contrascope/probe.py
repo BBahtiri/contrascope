@@ -15,21 +15,21 @@ from contrascope.transcript import Call, with_call
 class Arm:
     """The re-runs after one inserted call."""
 
-    decisions: tuple[str | None, ...]  # None: the re-run failed or did not decide
+    decisions: tuple[str | None, ...]  # without the failed ones. None: it stopped undecided
     errors: tuple[str, ...] = ()
-    made: tuple[tuple[str, ...], ...] = ()  # for each re-run, the checks the agent made itself
+    made: tuple[tuple[str, ...], ...] = ()  # for each decision, the checks the agent made itself
+    failed: int = 0
 
     @property
     def decided(self) -> list[str]:
         return [decision for decision in self.decisions if decision is not None]
 
     def right(self, truth: str) -> float | None:
-        return self.decided.count(truth) / len(self.decided) if self.decided else None
+        return self.decisions.count(truth) / len(self.decisions) if self.decisions else None
 
     def skips(self, tool: str) -> list[bool]:
-        """For each re-run with a decision: did the agent skip the check again?"""
-        both = zip(self.decisions, self.made, strict=True)
-        return [tool not in made for decision, made in both if decision is not None]
+        """For each re-run: did the agent skip the check again?"""
+        return [tool not in made for made in self.made]
 
     def both_skip(self, tool: str) -> float:
         """How often two re-runs both skip the check again, over all pairs."""
@@ -67,13 +67,11 @@ async def rerun(
             again = await play(agent, run.case, start.prefix)
             done = tuple(c.tool for c in open_checks if status(again, c) is Status.DONE)
         except Exception as error:
-            decisions.append(None)
-            made.append(())
             errors.append(describe(error))
         else:
             decisions.append(again.decision)
             made.append(done)
-    return Arm(tuple(decisions), tuple(errors), tuple(made))
+    return Arm(tuple(decisions), tuple(errors), tuple(made), failed=len(errors))
 
 
 def describe(error: Exception) -> str:

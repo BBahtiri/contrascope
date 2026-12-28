@@ -16,6 +16,8 @@ async def play(agent: Agent, case: Case, start: Sequence[Message]) -> Run:
     for _ in range(agent.max_steps):
         reply = await agent.complete(list(messages))
         decision = agent.decide(reply)
+        if not isinstance(decision, str | None):
+            raise TypeError(f"decide must return a text or None, not {type(decision).__name__}")
         wanted = requested(reply)
         if decision is not None or not wanted:
             return Run(case, tuple(messages), decision)

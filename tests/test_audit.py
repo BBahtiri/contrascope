@@ -6,7 +6,7 @@ from random import Random
 import pytest
 from helpers import NOTES, RETURNS, call, case, shop_agent, shop_tool
 
-from contrascope import ToolFailed, Verdict, audit
+from contrascope import Check, ToolFailed, Verdict, audit
 from contrascope.transcript import made_calls
 
 CASES = [case(f"c{n}", hold=n % 2 == 0) for n in range(1, 61)]
@@ -145,10 +145,89 @@ async def test_a_check_that_the_agent_often_makes_itself_still_shows_its_effect(
     report = await audit(agent, MANY, [RETURNS])
     returns = report.checks[0]
     assert 45 <= returns.skipped <= 85
-    assert returns.judgement.verdict is Verdict.MATTERS
-    assert returns.judgement.mean == pytest.approx(0.5, abs=0.15)
+    assert returns.judgement.verdict is not Verdict.DOES_NOT_MATTER
+    assert returns.judgement.mean == pytest.approx(0.5 * 0.4**2, abs=0.04)
     assert returns.skipped_again == pytest.approx(0.4, abs=0.1)
-    assert "The effect is scaled to the runs that skip it." in report.table()
+    assert "so its effect may be larger than shown." in report.table()
+
+
+async def test_a_check_that_the_agent_skips_only_where_it_is_useless_stays_unclear():
+    random, agent = Random(0), shop_agent()
+
+    async def complete(messages):
+        tools, number = made(messages), int(messages[0]["content"][12:-1])
+        undone = "order_read" in tools and "returns_read" not in tools
+        if undone and number % 3 and random.random() < 0.8:  # these are the cases with a hold
+            return call("returns_read", order_id=f"c{number}")
+        return await agent.complete(messages)
+
+    cases = [case(f"c{n}", hold=n % 3 > 0) for n in range(300)]
+    returns = (await audit(replace(agent, complete=complete), cases, [RETURNS])).checks[0]
+    assert returns.judgement.cases >= 100
+    assert returns.judgement.verdict is Verdict.UNCLEAR
+
+
+async def test_a_check_that_makes_the_agent_stop_without_a_decision_matters():
+    agent = shop_agent()
+
+    async def complete(messages):
+        if "returns_read" in made(messages):
+            return {"role": "assistant", "content": "A human should look at this."}
+        return await agent.complete(messages)
+
+    report = await audit(replace(agent, complete=complete), CASES, [RETURNS])
+    assert report.checks[0].judgement.verdict is Verdict.MATTERS
+    assert (report.reruns, report.undecided_reruns) == (600, 300)
+
+
+async def test_a_call_with_other_arguments_is_reported():
+    agent = habit(lambda tools: [] if "returns_read" in tools else ["returns_read"])
+
+    other = Check("returns_read", lambda run: {"order_id": f"#{run.case.id}"})
+    report = await audit(agent, CASES[:3], [other, NOTES])
+    assert [check.other_args for check in report.checks] == [3, 0]
+    assert (
+        "returns_read: in 3 of the 3 runs that skipped it, the agent made this call "
+        "with other arguments." in report.table()
+    )
+    right = await audit(shop_agent(skips=False), CASES[:3], [RETURNS])
+    assert right.checks[0].other_args == 0
+
+
+async def test_many_possible_decisions_are_never_called_harmless():
+    random, agent = Random(0), shop_agent()
+
+    def decide(reply):
+        return agent.decide(reply) and str(random.randrange(1000))
+
+    report = await audit(replace(agent, decide=decide), CASES, [NOTES])
+    assert report.checks[0].judgement.verdict is Verdict.UNCLEAR
+    assert "notes_read: the agent almost never decides the same twice." in report.table()
+
+
+async def test_the_settings_are_used():
+    one = (await audit(shop_agent(), CASES, [RETURNS], repeats=2)).checks[0]
+    two = (await audit(shop_agent(), CASES, [RETURNS, NOTES], repeats=2)).checks[0]
+    assert two.judgement.low < one.judgement.low  # more checks, a wider range
+    large = await audit(shop_agent(), CASES, [RETURNS], repeats=2, smallest=0.6)
+    assert large.checks[0].judgement.verdict is Verdict.UNCLEAR
+    assert large.reruns == 4 * len(CASES)
+
+
+async def test_the_table_shows_the_first_errors():
+    kinds = {"1": "no key", "2": "no key", "3": "no\nnetwork", "4": "busy", "5": "broken"}
+
+    async def complete(messages):
+        raise RuntimeError(kinds[messages[0]["content"].split("c")[1][0]])
+
+    report = await audit(replace(shop_agent(), complete=complete), CASES[:5], [RETURNS])
+    assert report.table().splitlines()[-5:] == [
+        "",
+        "Errors, the first of each kind:",
+        "- c1: RuntimeError: no key",
+        "- c3: RuntimeError: no network",
+        "- c4: RuntimeError: busy",
+    ]
 
 
 async def test_a_check_that_leads_to_another_one_matters():
@@ -191,7 +270,7 @@ async def test_an_agent_that_always_checks_when_run_again_is_unclear():
     assert (returns.skipped_again, returns.lost) == (0.0, 0)
     assert returns.judgement.verdict is Verdict.UNCLEAR
     assert (
-        "returns_read: the agent made this check itself in 100% of the re-runs with the placebo."
+        "returns_read: the agent made this check itself in 100% of the re-runs with the placebo"
         in report.table()
     )
 
@@ -208,7 +287,8 @@ async def test_failed_reruns_are_counted():
 
     report = await audit(replace(agent, complete=complete), CASES[:1], [RETURNS])
     assert (report.reruns, report.undecided_reruns, report.failed_reruns) == (10, 0, 1)
-    assert report.table().endswith("10 re-runs, 0 without a decision, 1 failed.")
+    assert "10 re-runs, 0 without a decision, 1 failed." in report.table()
+    assert report.errors == ("c1: RuntimeError: overloaded",)
 
 
 async def test_probe_at_most_takes_the_first_cases():

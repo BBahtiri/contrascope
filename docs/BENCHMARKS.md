@@ -56,8 +56,8 @@ Where the useful check was skipped:
 
 ## What to keep in mind
 
-- **The result rests on one situation.** Only the refund cases with the hurried prompt had skipped
-  checks. With the short prompt, neither model skipped the useful check in 80 cases. This test does
+- **The result rests on one situation.** The useful check was only skipped in the refund cases with
+  the hurried prompt. With the short prompt, neither model skipped it in 80 cases. This test does
   not say that good models skip checks in general.
 - **The worlds are built to hide the problem.** The order says that there is no hold, and only the
   return shows one. Real data may give the agent a hint.

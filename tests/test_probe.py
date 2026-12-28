@@ -29,10 +29,11 @@ async def test_a_check_that_changes_nothing():
 
 async def test_the_placebo_is_the_last_successful_read():
     run = await record(shop_agent(), case("c1", hold=True))
-    failed = Call("notes_read", {"order_id": "c1"}, "timeout", ok=False)
-    later = replace(run, prefix=tuple(with_call(run.prefix, failed)))
-    assert placebo_call(later) == run.calls[0]
-    assert run.calls[0].tool == "order_read"
+    notes = Call("notes_read", {"order_id": "c1"}, "prefers email")
+    failed = Call("returns_read", {"order_id": "c1"}, "timeout", ok=False)
+    later = replace(run, prefix=tuple(with_call(with_call(run.prefix, notes), failed)))
+    assert [call.tool for call in later.calls] == ["order_read", "notes_read", "returns_read"]
+    assert placebo_call(later) == notes
 
 
 async def test_a_rerun_does_not_repeat_the_inserted_read():
@@ -84,13 +85,13 @@ async def test_one_failed_repeat_keeps_the_others():
         return await agent.complete(messages)
 
     arm = await rerun(replace(agent, complete=complete), run, placebo_call(run), CHECKS, repeats=3)
-    assert arm.decisions == ("APPROVE", None, "APPROVE")
+    assert (arm.decisions, arm.failed) == (("APPROVE", "APPROVE"), 1)
     assert arm.errors == ("RuntimeError: overloaded",)
 
 
-def test_right_leaves_out_the_undecided():
-    assert Arm(("ESCALATE", None, "APPROVE")).right("ESCALATE") == 0.5
-    assert Arm((None,)).right("ESCALATE") is None
+def test_no_decision_is_not_a_right_one():
+    assert Arm(("ESCALATE", None)).right("ESCALATE") == 0.5
+    assert Arm(()).right("ESCALATE") is None
 
 
 async def test_a_rerun_shows_which_checks_the_agent_made_itself():
@@ -110,9 +111,8 @@ async def test_a_rerun_shows_which_checks_the_agent_made_itself():
     assert arm.made == ((), ("returns_read",), (), ("returns_read",), ())
 
 
-def test_both_skip_again_counts_pairs_of_decided_reruns():
-    returns = ("returns_read",)
-    arm = Arm(("A", "E", None, "A", "A"), made=((), returns, (), (), ()))
+def test_both_skip_again_counts_pairs_of_reruns():
+    arm = Arm(("A", "E", None, "A"), made=((), ("returns_read",), (), ()))
     assert arm.both_skip("returns_read") == 0.5  # 3 of the 6 pairs
     assert arm.both_skip("notes_read") == 1.0
-    assert Arm(("A", None), made=((), ())).both_skip("notes_read") == 0.0
+    assert Arm(("A",), made=((),)).both_skip("notes_read") == 0.0

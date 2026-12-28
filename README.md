@@ -99,6 +99,8 @@ async def complete(messages):  # your model call: the conversation in, the next 
     reply = await client.messages.create(
         model="claude-opus-5-6", max_tokens=16000, system=RULES, tools=TOOLS, messages=messages
     )
+    if reply.stop_reason not in ("end_turn", "tool_use"):  # cut off or refused
+        raise RuntimeError(reply.stop_reason)
     return {"role": "assistant", "content": [block.to_dict() for block in reply.content]}
 
 
@@ -106,7 +108,7 @@ async def run_tool(case, name, args):  # your tools, for reading only
     return (ORDERS if name == "order_read" else RETURNS)[case.id]
 
 
-def decide(reply):  # the decision in a reply, or None
+def decide(reply):  # the decision in a reply, one of a few fixed words, or None
     calls = [block for block in reply["content"] if block["type"] == "tool_use"]
     return next((c["input"]["decision"] for c in calls if c["name"] == "close_case"), None)
 
@@ -120,7 +122,7 @@ Two cases always give the result "unclear". Use at least 20 in which the agent s
 
 **What it costs:** every case runs once. A case with skipped checks runs five more times with the
 placebo and five more times with each check, but only from the last step. `probe_at_most=20` tests
-each check on at most 20 cases.
+each check on at most 20 cases. That is enough for "matters", but "does not matter" needs 60.
 
 **The decision is never carried out.** ContraScope stops when `decide` finds one. Everything before
 that is repeated, so your tools must only read.
@@ -140,6 +142,10 @@ that is repeated, so your tools must only read.
 | does not matter | At least 60 tested cases, and the whole range is below 5 points |
 | unclear | Everything else. More cases may help |
 
+"Matters" means that the check changes decisions, not that it makes them better. Five points are a
+check that turns every twentieth decision around. A check that only nudges every decision a little,
+for example from 50% to 65% approved, stays below that and can get "does not matter".
+
 If you give each case its right decision (`truth`), the report also says how often the agent was
 right with the check and with the placebo.
 
@@ -156,10 +162,11 @@ easy to skip showed the problem. The prompts did not name that read.
 | Result for that check | matters | matters |
 | Decisions changed by a useless check, in 40 tested cases | 0% | 0% |
 
-**Keep in mind what this does not show.** All skipped checks came from one of four situations:
-refunds, with a prompt that asks for as few tool calls as possible. With a normal prompt, neither
-model skipped the check in any of 80 cases. So ContraScope finds a check that matters, but this test
-does not say how often good agents skip one. All numbers and their weak points are in
+**Keep in mind what this does not show.** The check that shows the problem was only skipped in one
+of four situations: refunds, with a prompt that asks for as few tool calls as possible. With a
+normal prompt, neither model skipped it in any of 80 cases. So ContraScope finds a check that
+matters, but this test does not say how often good agents skip one. All numbers and their weak
+points are in
 [Benchmarks](https://github.com/BBahtiri/contrascope/blob/main/docs/BENCHMARKS.md).
 
 ## Good to know

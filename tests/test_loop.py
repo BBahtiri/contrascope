@@ -1,5 +1,6 @@
 from dataclasses import replace
 
+import pytest
 from helpers import call, case, shop_agent, shop_tool
 
 from contrascope.loop import play, record
@@ -24,6 +25,9 @@ async def test_an_agent_that_never_decides_is_stopped():
     run = await record(replace(shop_agent(), complete=complete), case("c1", hold=True))
     assert run.decision is None
     assert calls == 12
+    calls = 0
+    await record(replace(shop_agent(), complete=complete, max_steps=3), case("c1", hold=True))
+    assert calls == 3
 
 
 async def test_a_reply_without_a_call_or_decision_ends_the_run():
@@ -52,3 +56,26 @@ async def test_play_does_not_change_its_start():
     run = await play(shop_agent(), case("c1", hold=True), start)
     assert len(start) == 1
     assert len(run.prefix) == 3
+
+
+async def test_every_call_in_one_reply_gets_its_result():
+    seen = []
+
+    async def complete(messages):
+        seen.append(messages)
+        if len(messages) > 1:
+            return call("close_case", decision="APPROVE")
+        order, notes = call("order_read", order_id="c1"), call("notes_read", order_id="c1")
+        return {"role": "assistant", "content": [*order["content"], *notes["content"]]}
+
+    run = await record(replace(shop_agent(), complete=complete), case("c1", hold=True))
+    assert [c.tool for c in run.calls] == ["order_read", "notes_read"]
+    asked, answered = seen[1][1]["content"], seen[1][2]["content"]
+    assert [block["tool_use_id"] for block in answered] == [block["id"] for block in asked]
+
+
+@pytest.mark.parametrize("wrong", [False, 20])
+async def test_a_decision_must_be_a_text(wrong):
+    agent = replace(shop_agent(), decide=lambda reply: wrong)
+    with pytest.raises(TypeError, match="decide must return a text or None, not"):
+        await record(agent, case("c1", hold=True))

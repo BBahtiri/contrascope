@@ -70,13 +70,13 @@ async def audit(
     )
     arms = [arm for one in outcomes for arm in one.arms]
     decisions = [decision for arm in arms for decision in arm.decisions]
-    failed_reruns = sum(len(arm.errors) for arm in arms if arm.decisions)
+    failed_reruns = sum(arm.failed for arm in arms)
     return Report(
         runs=len(cases),
         undecided=len(recorded) - len(decided),
         failed_runs=len(errors),
-        reruns=len(decisions),
-        undecided_reruns=decisions.count(None) - failed_reruns,
+        reruns=len(decisions) + failed_reruns,
+        undecided_reruns=decisions.count(None),
         failed_reruns=failed_reruns,
         errors=(*errors, *(error for one in outcomes for error in one.errors)),
         checks=tuple(_result(c.tool, decided, outcomes, len(checks), smallest) for c in checks),
@@ -114,12 +114,12 @@ async def _probe(
     found.arms.append(placebo)
     found.errors += placebo.errors
     for check in skipped:
-        arm = placebo
+        arm, comparison = placebo, None
         if len(placebo.decided) >= 2:
             arm = await _with_check(agent, run, check, checks, repeats)
             found.arms.append(arm)
             found.errors += arm.errors
-        comparison = compare(arm.decisions, placebo.decisions)
+            comparison = compare(arm.decisions, placebo.decisions)
         if comparison is not None:
             found.probes.append(Probe(run.case, check.tool, arm, placebo, comparison))
         else:
@@ -156,6 +156,10 @@ def _result(
         [probe for one in outcomes for probe in one.probes if probe.tool == tool],
         possible=len(statuses) - statuses.count(Status.NOT_POSSIBLE),
         skipped=statuses.count(Status.SKIPPED),
+        other_args=sum(
+            one.statuses[tool] is Status.SKIPPED and tool in {call.tool for call in one.run.calls}
+            for one in decided
+        ),
         failed=statuses.count(Status.FAILED),
         lost=sum(one.lost.count(tool) for one in outcomes),
         checks=checks,
